@@ -1,9 +1,16 @@
 # pagamento-stripe-teste
 
+[![CI](https://github.com/0lucasf/pagamento-stripe-teste/actions/workflows/ci.yml/badge.svg)](https://github.com/0lucasf/pagamento-stripe-teste/actions/workflows/ci.yml)
+
 Loja mínima em Laravel que cobra pelo checkout hospedado do Stripe, em modo
 de teste. Serve para estudar o fluxo completo de pagamento sem lidar com
 dado de cartão: o cliente paga na página do Stripe e quem confirma o
 pagamento aqui é o webhook assinado, não o retorno do navegador.
+
+![Loja de teste sem as chaves do Stripe configuradas: catálogo com os 3 produtos e o aviso de configuração faltando](docs/screenshot.png)
+
+*Captura real da página inicial rodando localmente, sem chaves configuradas
+(dados do catálogo fictício do próprio projeto).*
 
 ## Como funciona
 
@@ -91,6 +98,9 @@ em `STRIPE_WEBHOOK_SECRET` no `.env` e reinicie o `php artisan serve`.
 php artisan test
 ```
 
+São 23 testes (69 asserções), também rodados no CI do GitHub Actions a
+cada push, junto com o `composer audit --locked` das dependências.
+
 Os testes usam um gateway falso (`tests/Fakes/GatewayFake.php`), então não
 precisam de chave nenhuma e nunca chamam a API real. Os eventos de webhook
 são montados e assinados no próprio teste com um segredo fictício; a
@@ -101,6 +111,66 @@ pelo cliente sendo ignorado, produto inválido recusado, compra sem chave
 configurada, falha do gateway, webhook válido marcando `pago`, assinatura
 inválida respondendo 400, evento repetido idempotente, sessão expirada sem
 rebaixar pedido já pago e evento desconhecido ignorado com 200.
+
+## Arquitetura e modelagem
+
+- `app/Support/Catalogo.php` — catálogo fixo no servidor (slug, nome, preço
+  em centavos, moeda). É a única fonte de preço; o cliente só manda o slug.
+- `app/Http/Controllers/LojaController.php` — lista produtos, cria o pedido
+  e redireciona para o checkout; páginas de sucesso/cancelamento só leem o
+  status.
+- `app/Services/GatewayPagamento.php` (interface) e
+  `app/Services/StripeGateway.php` (implementação com o SDK oficial) — a
+  interface é o que permite trocar o Stripe por um gateway falso nos testes.
+- `app/Http/Controllers/StripeWebhookController.php` — recebe o webhook,
+  verifica a assinatura com o SDK e atualiza o pedido.
+- Tabela `pedidos`: `produto_slug`, `produto_nome`, `valor_centavos`,
+  `moeda`, `status` (`pendente`, `pago`, `expirado` ou `cancelado`),
+  `stripe_session_id` único e timestamps. O preço é gravado no pedido na
+  hora da compra, então mudar o catálogo depois não altera pedido antigo.
+
+Fluxo resumido: navegador → `POST /comprar` (só slug) → pedido `pendente`
+→ Checkout Session no Stripe → pagamento na página do Stripe → webhook
+assinado → pedido `pago`. O retorno do navegador nunca confirma pagamento.
+
+## Variáveis de ambiente
+
+| Variável | Para quê |
+|---|---|
+| `APP_KEY` | Chave da aplicação Laravel (`php artisan key:generate`) |
+| `DB_CONNECTION` | `sqlite` por padrão |
+| `STRIPE_KEY` | Chave publicável de **teste** do Stripe |
+| `STRIPE_SECRET` | Chave secreta de **teste** (só no `.env`, nunca no Git) |
+| `STRIPE_WEBHOOK_SECRET` | Segredo de assinatura do webhook (Stripe CLI ou dashboard) |
+
+Sem as três variáveis do Stripe a loja abre e mostra o aviso da captura
+acima; a compra é recusada com mensagem amigável e nenhum pedido é criado.
+
+## Segurança e tratamento de erros
+
+- Preço, nome e moeda vêm sempre do catálogo do servidor; valor mandado
+  pelo cliente é ignorado (tem teste disso).
+- Webhook sem assinatura válida (ou sem segredo configurado) responde
+  `400` e não muda pedido nenhum. A rota do webhook é a única exceção de
+  CSRF, porque quem chama é o Stripe, servidor a servidor — a proteção
+  dela é a assinatura.
+- Idempotência dos dois lados: idempotency key na criação da sessão e
+  evento de webhook repetido não duplica nem rebaixa pedido já pago.
+- Limite de requisições: compra `throttle:10,1`, webhook `throttle:60,1`.
+- Falha do gateway ao criar a sessão cancela o pedido criado e avisa o
+  usuário, sem deixar pedido órfão nem mostrar erro cru.
+- Nenhum dado de cartão passa por este servidor: o pagamento acontece na
+  página hospedada do Stripe.
+
+## Roteiro manual de conferência
+
+1. Suba o projeto sem chaves: a página lista os 3 produtos com o aviso de
+   configuração faltando e comprar não cria pedido.
+2. Configure as chaves de teste e o `stripe listen` (passos acima).
+3. Compre um produto e pague com `4242 4242 4242 4242`: o webhook chega e
+   o pedido vira `pago` na tabela `pedidos`.
+4. Repita e cancele no checkout: o pedido fica `cancelado` e nenhum
+   pagamento é confirmado pela página de retorno.
 
 ## Limitações
 
@@ -116,3 +186,10 @@ rebaixar pedido já pago e evento desconhecido ignorado com 200.
 - A página de cancelamento marca o pedido pendente como `cancelado`; se o
   cliente ainda pagar pela mesma sessão depois disso, o webhook de
   pagamento concluído marca o pedido como `pago` normalmente.
+
+## Licença e autoria
+
+Projeto de portfólio de Lucas França. Este repositório ainda não tem um
+arquivo de licença definido; sem licença, o padrão do GitHub é que todos
+os direitos ficam reservados ao autor — ou seja, dá para ler e estudar o
+código, mas não reutilizar em outro projeto sem permissão.

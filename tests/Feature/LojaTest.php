@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Pedido;
 use App\Services\GatewayPagamento;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\URL;
 use Tests\Fakes\GatewayFake;
 use Tests\TestCase;
 
@@ -133,7 +134,7 @@ class LojaTest extends TestCase
             'stripe_session_id' => 'cs_test_fake_sucesso',
         ]);
 
-        $this->get('/compra/sucesso?pedido='.$pedido->id)
+        $this->get(URL::signedRoute('compra.sucesso', ['pedido' => $pedido->id]))
             ->assertOk()
             ->assertSee('quem confirma é o webhook')
             ->assertSee('pendente');
@@ -154,7 +155,7 @@ class LojaTest extends TestCase
             'stripe_session_id' => 'cs_test_fake_cancelada',
         ]);
 
-        $this->get('/compra/cancelada?pedido='.$pedido->id)
+        $this->get(URL::signedRoute('compra.cancelada', ['pedido' => $pedido->id]))
             ->assertOk()
             ->assertSee('Compra cancelada');
 
@@ -172,8 +173,27 @@ class LojaTest extends TestCase
             'stripe_session_id' => 'cs_test_fake_pago',
         ]);
 
-        $this->get('/compra/cancelada?pedido='.$pedido->id)->assertOk();
+        $this->get(URL::signedRoute('compra.cancelada', ['pedido' => $pedido->id]))->assertOk();
 
         $this->assertSame(Pedido::STATUS_PAGO, $pedido->fresh()->status);
+    }
+
+    public function test_url_sem_assinatura_nao_expoe_nem_cancela_pedido(): void
+    {
+        $pedido = Pedido::create([
+            'produto_slug' => 'camiseta-basica',
+            'produto_nome' => 'Camiseta básica',
+            'valor_centavos' => 4990,
+            'moeda' => 'brl',
+            'status' => Pedido::STATUS_PENDENTE,
+            'stripe_session_id' => 'cs_test_fake_sem_assinatura',
+        ]);
+
+        // Id enumerado na URL, sem a assinatura entregue ao Stripe:
+        // não mostra o pedido e não cancela a compra de ninguém.
+        $this->get('/compra/sucesso?pedido='.$pedido->id)
+            ->assertOk()->assertDontSee('Camiseta básica');
+        $this->get('/compra/cancelada?pedido='.$pedido->id)->assertOk();
+        $this->assertSame(Pedido::STATUS_PENDENTE, $pedido->fresh()->status);
     }
 }

@@ -86,6 +86,13 @@ class LojaController extends Controller
 
     private function pedidoDaUrl(Request $request): ?Pedido
     {
+        // Só a URL assinada que foi entregue ao Stripe identifica o
+        // pedido. Id chutado/enumerado na URL não mostra status nem
+        // cancela compra de outra pessoa.
+        if (! $request->hasValidSignature()) {
+            return null;
+        }
+
         $id = $request->query('pedido');
 
         if (! is_numeric($id)) {

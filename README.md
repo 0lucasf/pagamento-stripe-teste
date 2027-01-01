@@ -28,10 +28,15 @@ pagamento aqui é o webhook assinado, não o retorno do navegador.
    (`Stripe\Webhook::constructEvent`): `checkout.session.completed` com
    `payment_status` pago marca o pedido como `pago`;
    `checkout.session.expired` marca como `expirado` se ele ainda estava
-   pendente. Evento repetido não quebra nem duplica nada.
+   pendente. Método assíncrono (boleto) conclui a sessão sem pagar e
+   confirma depois: `async_payment_succeeded` marca `pago` e
+   `async_payment_failed` cancela o pendente. Evento repetido não quebra
+   nem duplica nada.
 6. As páginas de sucesso e cancelamento só mostram o status atual do
-   pedido. Voltar para a página de sucesso não confirma pagamento nenhum —
-   a confirmação é o webhook do passo 5.
+   pedido, e só pela URL assinada entregue ao Stripe — id enumerado na
+   URL não expõe nem cancela pedido de ninguém. Voltar para a página de
+   sucesso não confirma pagamento nenhum — a confirmação é o webhook do
+   passo 5.
 
 Quantidade é fixa: 1 unidade por compra.
 
@@ -98,7 +103,7 @@ em `STRIPE_WEBHOOK_SECRET` no `.env` e reinicie o `php artisan serve`.
 php artisan test
 ```
 
-São 23 testes (69 asserções), também rodados no CI do GitHub Actions a
+São 26 testes (79 asserções), também rodados no CI do GitHub Actions a
 cada push, junto com o `composer audit --locked` das dependências.
 
 Os testes usam um gateway falso (`tests/Fakes/GatewayFake.php`), então não
@@ -110,7 +115,9 @@ Cobertura principal: catálogo com preços formatados, preço falso mandado
 pelo cliente sendo ignorado, produto inválido recusado, compra sem chave
 configurada, falha do gateway, webhook válido marcando `pago`, assinatura
 inválida respondendo 400, evento repetido idempotente, sessão expirada sem
-rebaixar pedido já pago e evento desconhecido ignorado com 200.
+rebaixar pedido já pago, pagamento assíncrono (boleto) confirmado/falho,
+URL de retorno sem assinatura não expondo nem cancelando pedido e evento
+desconhecido ignorado com 200.
 
 ## Arquitetura e modelagem
 

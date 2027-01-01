@@ -42,6 +42,11 @@ class StripeWebhookController extends Controller
 
         match ($evento->type) {
             'checkout.session.completed' => $this->sessaoConcluida($evento->data->object),
+            // Método assíncrono (boleto): a sessão conclui sem pagar e a
+            // confirmação/falha chega depois, nestes dois eventos. Sem
+            // tratá-los, pedido pago por boleto ficaria pendente para sempre.
+            'checkout.session.async_payment_succeeded' => $this->sessaoConcluida($evento->data->object),
+            'checkout.session.async_payment_failed' => $this->sessaoPagamentoFalhou($evento->data->object),
             'checkout.session.expired' => $this->sessaoExpirada($evento->data->object),
             default => Log::info('Evento do Stripe ignorado.', ['tipo' => $evento->type]),
         };
@@ -89,6 +94,21 @@ class StripeWebhookController extends Controller
         // volta para trás por causa de um evento atrasado.
         if ($pedido->status === Pedido::STATUS_PENDENTE) {
             $pedido->update(['status' => Pedido::STATUS_EXPIRADO]);
+        }
+    }
+
+    private function sessaoPagamentoFalhou(object $sessao): void
+    {
+        $pedido = $this->buscarPedido($sessao);
+
+        if ($pedido === null) {
+            return;
+        }
+
+        // Pagamento assíncrono que falhou de vez: cancela quem ainda
+        // estava esperando. Pedido já pago nunca volta para trás.
+        if ($pedido->status === Pedido::STATUS_PENDENTE) {
+            $pedido->update(['status' => Pedido::STATUS_CANCELADO]);
         }
     }
 

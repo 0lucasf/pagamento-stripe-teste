@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Pedido;
+use Illuminate\Support\Facades\URL;
 use RuntimeException;
 use Stripe\StripeClient;
 
@@ -34,8 +35,11 @@ class StripeGateway implements GatewayPagamento
                     ],
                 ],
             ]],
-            'success_url' => route('compra.sucesso', ['pedido' => $pedido->id]),
-            'cancel_url' => route('compra.cancelada', ['pedido' => $pedido->id]),
+            // URLs assinadas: só quem volta do checkout deste pedido
+            // consegue ver o status ou cancelar. Sem assinatura, o id
+            // sequencial na URL não expõe nem cancela pedido de ninguém.
+            'success_url' => URL::signedRoute('compra.sucesso', ['pedido' => $pedido->id]),
+            'cancel_url' => URL::signedRoute('compra.cancelada', ['pedido' => $pedido->id]),
             'metadata' => [
                 'pedido_id' => (string) $pedido->id,
                 'produto_slug' => $pedido->produto_slug,

@@ -201,4 +201,41 @@ class StripeWebhookTest extends TestCase
 
         $this->assertSame(Pedido::STATUS_PENDENTE, $pedido->fresh()->status);
     }
+
+    public function test_pagamento_assincrono_confirmado_marca_pago(): void
+    {
+        // Boleto: a sessão conclui com payment_status unpaid e a
+        // confirmação chega depois, no async_payment_succeeded.
+        $pedido = $this->criarPedido(sessao: 'cs_test_fake_boleto');
+
+        $payload = $this->payloadEvento('checkout.session.completed', [
+            'id' => 'cs_test_fake_boleto',
+            'payment_status' => 'unpaid',
+            'metadata' => ['pedido_id' => (string) $pedido->id],
+        ]);
+        $this->enviarWebhook($payload)->assertOk();
+        $this->assertSame(Pedido::STATUS_PENDENTE, $pedido->fresh()->status);
+
+        $payload = $this->payloadEvento('checkout.session.async_payment_succeeded', [
+            'id' => 'cs_test_fake_boleto',
+            'payment_status' => 'paid',
+            'metadata' => ['pedido_id' => (string) $pedido->id],
+        ]);
+        $this->enviarWebhook($payload)->assertOk();
+        $this->assertSame(Pedido::STATUS_PAGO, $pedido->fresh()->status);
+    }
+
+    public function test_pagamento_assincrono_que_falha_cancela_pendente(): void
+    {
+        $pedido = $this->criarPedido(sessao: 'cs_test_fake_boleto_falhou');
+
+        $payload = $this->payloadEvento('checkout.session.async_payment_failed', [
+            'id' => 'cs_test_fake_boleto_falhou',
+            'payment_status' => 'unpaid',
+            'metadata' => ['pedido_id' => (string) $pedido->id],
+        ]);
+        $this->enviarWebhook($payload)->assertOk();
+
+        $this->assertSame(Pedido::STATUS_CANCELADO, $pedido->fresh()->status);
+    }
 }
